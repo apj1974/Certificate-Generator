@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Certificate Generator</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Mozilla PDF.js (v3.11.174) for High-Resolution PDF Background Rendering -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- Google Fonts: Inter, Great Vibes, Cormorant Garamond, Playfair Display -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=Great+Vibes&family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap" rel="stylesheet" />
+
+  <!-- Dynamic @page Rule for Native Browser Print / Save as PDF -->
+  <style id="dynamicPageStyle">
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+  </style>
+
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #181614;
+      color: #f5f5f4;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    /* Preview Stage & Responsive Viewport Scaling */
+    .preview-stage-wrap {
+      width: 100%;
+      flex: 1 1 auto;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 1.25rem 1rem 3rem 1rem;
+      overflow-x: hidden;
+    }
+
+    .scale-outer {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      position: relative;
+    }
+
+    .scale-wrapper {
+      position: relative;
+      transform-origin: top center;
+      background-color: #f4ebd9;
+      border-radius: 4px;
+      overflow: hidden;
+      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(217, 119, 6, 0.28);
+      transition: box-shadow 0.15s ease;
+    }
+
+    .scale-wrapper.drag-over {
+      box-shadow: 0 0 0 3px #f59e0b, 0 24px 48px -12px rgba(0, 0, 0, 0.85);
+    }
+
+    /* A4 Landscape Stage (297:210 aspect ratio -> 1123px x 794px) */
+    .cert-stage {
+      position: relative;
+      width: 1123px;
+      height: 794px;
+      aspect-ratio: 297 / 210;
+      background-color: #f4ebd9;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* A4 Portrait Stage (210:297 aspect ratio -> 794px x 1123px) */
+    .cert-stage.is-portrait {
+      width: 794px;
+      height: 1123px;
+      aspect-ratio: 210 / 297;
+    }
+
+    /* Background Artwork Layer */
+    .bg-image {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: fill;
+      display: block;
+      visibility: visible;
+      opacity: 1;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    /* Font Classes */
+    .font-calligraphy {
+      font-family: 'Great Vibes', cursive;
+      font-weight: 400;
+      letter-spacing: 0.01em;
+    }
+
+    .font-serif-formal {
+      font-family: 'Cormorant Garamond', serif;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .font-italic-script {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 600;
+      font-style: italic;
+      letter-spacing: 0.01em;
+    }
+
+    /* Interactive Draggable Text Overlays (z-index: 10 above background image) */
+    .cert-overlay {
+      position: absolute;
+      z-index: 10;
+      transform: translate(-50%, -50%);
+      white-space: nowrap;
+      text-align: center;
+      line-height: 1.05;
+      padding: 2px 6px;
+      border-radius: 3px;
+      opacity: 1;
+      mix-blend-mode: normal !important;
+      text-shadow: none !important;
+      cursor: grab;
+      pointer-events: auto;
+      touch-action: none;
+      outline: 1px solid transparent;
+      transition: outline-color 0.12s ease, background-color 0.12s ease;
+    }
+
+    .cert-overlay:hover {
+      outline-color: rgba(217, 119, 6, 0.55);
+      background-color: rgba(245, 158, 11, 0.08);
+    }
+
+    .cert-overlay.is-dragging {
+      cursor: grabbing;
+      outline-color: rgba(217, 119, 6, 0.9);
+      background-color: rgba(245, 158, 11, 0.15);
+      z-index: 30;
+    }
+
+    /* Ink Swatch Active Ring */
+    .ink-swatch {
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .ink-swatch.active {
+      transform: scale(1.14);
+      box-shadow: 0 0 0 2px #1c1917, 0 0 0 3.5px #f59e0b;
+    }
+
+    /* Visually clipped accessible file input overlaid directly on Load buttons */
+    .file-input-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0.001;
+      cursor: pointer;
+      z-index: 2;
+      font-size: 0;
+    }
+
+    /* Native Browser Print / Save as PDF */
+    @media print {
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: none !important;
+        overflow: hidden !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      .preview-stage-wrap {
+        padding: 0 !important;
+        margin: 0 !important;
+        display: block !important;
+      }
+
+      .scale-outer {
+        height: auto !important;
+        display: block !important;
+      }
+
+      .scale-wrapper {
+        transform: none !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+        margin: 0 !important;
+      }
+
+      .cert-stage {
+        width: 297mm !important;
+        height: 210mm !important;
+        margin: 0 !important;
+        page-break-inside: avoid;
+      }
+
+      .cert-stage.is-portrait {
+        width: 210mm !important;
+        height: 297mm !important;
+      }
+
+      .cert-overlay {
+        outline: none !important;
+        background: transparent !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Compact Control Bar (Single-Row Flex-Wrap) -->
+  <header class="no-print bg-stone-900/95 backdrop-blur border-b border-stone-800 sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+
+        <!-- Left Group: Candidate Details, Font, Ink Swatches & Opacity -->
+        <div class="flex flex-wrap items-center gap-1.5">
+          <!-- Full Name Input -->
+          <div class="w-44 sm:w-52">
+            <label for="inputName" class="sr-only">Full Name</label>
+            <input
+              id="inputName"
+              type="text"
+              placeholder="e.g., Brother John MacLeod"
+              class="w-full rounded-lg bg-stone-800/95 border border-stone-700 focus:border-amber-500 px-2.5 py-1 text-xs sm:text-sm text-stone-100 placeholder-stone-500 outline-none transition"
+            />
+          </div>
+
+          <!-- Day Input -->
+          <div class="w-14">
+            <label for="inputDay" class="sr-only">Day</label>
+            <input
+              id="inputDay"
+              type="text"
+              placeholder="14th"
+              class="w-full rounded-lg bg-stone-800/95 border border-stone-700 focus:border-amber-500 px-1.5 py-1 text-xs sm:text-sm text-stone-100 placeholder-stone-500 text-center outline-none transition"
+            />
+          </div>
+
+          <!-- Month Input -->
+          <div class="w-24">
+            <label for="inputMonth" class="sr-only">Month</label>
+            <input
+              id="inputMonth"
+              type="text"
+              placeholder="December"
+              class="w-full rounded-lg bg-stone-800/95 border border-stone-700 focus:border-amber-500 px-2 py-1 text-xs sm:text-sm text-stone-100 placeholder-stone-500 text-center outline-none transition"
+            />
+          </div>
+
+          <!-- Year Input -->
+          <div class="w-16">
+            <label for="inputYear" class="sr-only">Year</label>
+            <input
+              id="inputYear"
+              type="text"
+              placeholder="2026"
+              class="w-full rounded-lg bg-stone-800/95 border border-stone-700 focus:border-amber-500 px-1.5 py-1 text-xs sm:text-sm text-stone-100 placeholder-stone-500 text-center outline-none transition"
+            />
+          </div>
+
+          <!-- Font Selector Dropdown -->
+          <div>
+            <label for="selectFont" class="sr-only">Font Style</label>
+            <select
+              id="selectFont"
+              class="rounded-lg bg-stone-800/95 border border-stone-700 focus:border-amber-500 px-2 py-1 text-xs sm:text-sm text-stone-200 outline-none transition cursor-pointer"
+            >
+              <option value="calligraphy" selected>Classic Calligraphy</option>
+              <option value="serif">Formal Vintage Serif</option>
+              <option value="italic">Italic Script</option>
+            </select>
+          </div>
+
+          <!-- Seven Solid Ink Colour Swatches -->
+          <div class="flex items-center gap-1 px-0.5" role="group" aria-label="Ink Colour">
+            <button
+              type="button"
+              data-ink="#000000"
+              class="ink-swatch active w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-500 cursor-pointer"
+              style="background-color: #000000;"
+              title="Black (#000000)"
+              aria-label="Black (#000000)"
+            ></button>
+            <button
+              type="button"
+              data-ink="#172A52"
+              class="ink-swatch w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-500 cursor-pointer"
+              style="background-color: #172A52;"
+              title="Navy Blue (#172A52)"
+              aria-label="Navy Blue (#172A52)"
+            ></button>
+            <button
+              type="button"
+              data-ink="#263982"
+              class="ink-swatch w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-500 cursor-pointer"
+              style="background-color: #263982;"
+              title="Royal Blue (#263982)"
+              aria-label="Royal Blue (#263982)"
+            ></button>
+            <button
+              type="button"
+              data-ink="#522117"
+              class="ink-swatch w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-500 cursor-pointer"
+              style="background-color: #522117;"
+              title="Red (#522117)"
+              aria-label="Red (#522117)"
+            ></button>
+            <button
+              type="button"
+              data-ink="#175217"
+              class="ink-swatch w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-500 cursor-pointer"
+              style="background-color: #175217;"
+              title="Green (#175217)"
+              aria-label="Green (#175217)"
+            ></button>
+            <button
+              type="button"
+              data-ink="#EBEB3F"
+              class="ink-swatch w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-400 cursor-pointer"
+              style="background-color: #EBEB3F;"
+              title="Yellow (#EBEB3F)"
+              aria-label="Yellow (#EBEB3F)"
+            ></button>
+            <button
+              type="button"
+              data-ink="#FFFFFF"
+              class="ink-swatch w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-stone-400 cursor-pointer"
+              style="background-color: #FFFFFF;"
+              title="White (#FFFFFF)"
+              aria-label="White (#FFFFFF)"
+            ></button>
+          </div>
+
+          <!-- Ink Opacity Range Slider (10% - 100%) -->
+          <div class="flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-stone-700/80" title="Ink Opacity">
+            <label for="sliderInkOpacity" class="text-[11px] font-medium text-stone-400 select-none">Opacity</label>
+            <input
+              id="sliderInkOpacity"
+              type="range"
+              min="10"
+              max="100"
+              step="1"
+              value="100"
+              aria-label="Ink Opacity"
+              class="w-16 sm:w-20 accent-amber-500 cursor-pointer"
+            />
+            <span id="inkOpacityVal" class="w-8 text-[11px] font-mono text-amber-300 text-right select-none">100%</span>
+          </div>
+        </div>
+
+        <!-- Right Group: Action Buttons -->
+        <div class="flex flex-wrap items-center gap-1.5">
+          <!-- Adjust Drawer Toggle -->
+          <button
+            id="toggleAdjustBtn"
+            type="button"
+            aria-expanded="false"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-xs sm:text-sm font-medium text-amber-200 transition cursor-pointer"
+            title="Fine-tune X/Y positions and font sizes"
+          >
+            <svg class="w-3.5 h-3.5 text-amber-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+            </svg>
+            <span>Adjust</span>
+          </button>
+
+          <!-- Load Image / PDF Button -->
+          <label
+            for="bgFileInput"
+            id="btnLoadImage"
+            class="relative overflow-hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-xs sm:text-sm font-medium text-stone-200 transition cursor-pointer select-none"
+            title="Load any certificate image (JPEG, PNG, WebP) or PDF file"
+          >
+            <svg class="w-3.5 h-3.5 text-amber-400 shrink-0 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+            <span class="pointer-events-none">Load Image / PDF</span>
+            <input
+              id="bgFileInput"
+              type="file"
+              accept="image/*,.pdf,application/pdf"
+              aria-label="Load Certificate Image or PDF"
+              class="file-input-overlay"
+            />
+          </label>
+
+          <!-- Print / Save PDF Button -->
+          <button
+            id="btnPrintPdf"
+            type="button"
+            class="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 active:bg-amber-700 text-stone-950 font-semibold text-xs sm:text-sm shadow transition cursor-pointer"
+          >
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z" />
+            </svg>
+            <span>Print / Save PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Collapsible "Adjust" Drawer (Hidden by Default) -->
+      <div id="adjustDrawer" class="hidden mt-2.5 pt-2.5 border-t border-stone-800 text-xs">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+
+          <!-- Field Selector Tabs -->
+          <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Select field to adjust">
+            <button
+              type="button"
+              data-tab="name"
+              class="field-tab px-3 py-1.5 rounded-full font-medium bg-amber-600 text-stone-950 transition cursor-pointer"
+            >
+              Candidate Name
+            </button>
+            <button
+              type="button"
+              data-tab="day"
+              class="field-tab px-3 py-1.5 rounded-full font-medium bg-stone-800 text-stone-300 hover:text-white transition cursor-pointer"
+            >
+              Day
+            </button>
+            <button
+              type="button"
+              data-tab="month"
+              class="field-tab px-3 py-1.5 rounded-full font-medium bg-stone-800 text-stone-300 hover:text-white transition cursor-pointer"
+            >
+              Month
+            </button>
+            <button
+              type="button"
+              data-tab="year"
+              class="field-tab px-3 py-1.5 rounded-full font-medium bg-stone-800 text-stone-300 hover:text-white transition cursor-pointer"
+            >
+              Year
+            </button>
+          </div>
+
+          <!-- Link Date Y, Orientation & Reset Layout -->
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex items-center gap-1.5 text-stone-300 cursor-pointer select-none">
+              <input id="chkLinkDateY" type="checkbox" checked class="accent-amber-500 rounded cursor-pointer" />
+              <span>Link Date Y</span>
+            </label>
+
+            <div class="flex items-center gap-1.5">
+              <label for="selectOrientation" class="text-stone-400">Page:</label>
+              <select
+                id="selectOrientation"
+                class="rounded-lg bg-stone-800 border border-stone-700 px-2 py-1 text-xs text-stone-200 outline-none cursor-pointer"
+              >
+                <option value="auto" selected>Auto-detect from File</option>
+                <option value="landscape">A4 Landscape</option>
+                <option value="portrait">A4 Portrait</option>
+              </select>
+            </div>
+
+            <button
+              id="btnResetLayout"
+              type="button"
+              class="px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-300 hover:text-amber-200 transition cursor-pointer"
+            >
+              Reset Layout
+            </button>
+          </div>
+        </div>
+
+        <!-- Sliders & Fine-Step Controls for Active Field -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2.5 bg-stone-950/65 border border-stone-800 rounded-xl p-3">
+
+          <!-- Horizontal Position (X: 0% - 100%) -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="sliderX" class="text-stone-300 font-medium">Horizontal Position (X)</label>
+              <div class="flex items-center gap-1">
+                <button type="button" data-step-prop="x" data-step="-0.2" class="w-5 h-5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold leading-none cursor-pointer" title="Nudge Left (-0.2%)">−</button>
+                <input
+                  id="numX"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  value="50.0"
+                  class="w-16 rounded bg-stone-800 border border-stone-700 px-1.5 py-0.5 text-right font-mono text-amber-300 outline-none"
+                />
+                <span class="text-stone-500">%</span>
+                <button type="button" data-step-prop="x" data-step="0.2" class="w-5 h-5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold leading-none cursor-pointer" title="Nudge Right (+0.2%)">+</button>
+              </div>
+            </div>
+            <input id="sliderX" type="range" min="0" max="100" step="0.1" value="50.0" class="w-full accent-amber-500 cursor-pointer" />
+          </div>
+
+          <!-- Vertical Position (Y: 0% - 100%) -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="sliderY" class="text-stone-300 font-medium">Vertical Position (Y)</label>
+              <div class="flex items-center gap-1">
+                <button type="button" data-step-prop="y" data-step="-0.2" class="w-5 h-5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold leading-none cursor-pointer" title="Nudge Up (-0.2%)">−</button>
+                <input
+                  id="numY"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  value="64.2"
+                  class="w-16 rounded bg-stone-800 border border-stone-700 px-1.5 py-0.5 text-right font-mono text-amber-300 outline-none"
+                />
+                <span class="text-stone-500">%</span>
+                <button type="button" data-step-prop="y" data-step="0.2" class="w-5 h-5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold leading-none cursor-pointer" title="Nudge Down (+0.2%)">+</button>
+              </div>
+            </div>
+            <input id="sliderY" type="range" min="0" max="100" step="0.1" value="64.2" class="w-full accent-amber-500 cursor-pointer" />
+          </div>
+
+          <!-- Font Size (8px - 96px) -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="sliderSize" class="text-stone-300 font-medium">Font Size</label>
+              <div class="flex items-center gap-1">
+                <button type="button" data-step-prop="size" data-step="-1" class="w-5 h-5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold leading-none cursor-pointer" title="Decrease Font Size">−</button>
+                <input
+                  id="numSize"
+                  type="number"
+                  min="8"
+                  max="96"
+                  step="1"
+                  value="34"
+                  class="w-14 rounded bg-stone-800 border border-stone-700 px-1.5 py-0.5 text-right font-mono text-amber-300 outline-none"
+                />
+                <span class="text-stone-500">px</span>
+                <button type="button" data-step-prop="size" data-step="1" class="w-5 h-5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold leading-none cursor-pointer" title="Increase Font Size">+</button>
+              </div>
+            </div>
+            <input id="sliderSize" type="range" min="8" max="96" step="1" value="34" class="w-full accent-amber-500 cursor-pointer" />
+          </div>
+
+        </div>
+      </div>
+
+      <!-- Status / Notification Banner -->
+      <div id="statusBanner" class="hidden mt-2 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between">
+        <span id="statusMessage"></span>
+        <button id="closeStatusBtn" type="button" class="ml-3 opacity-75 hover:opacity-100 cursor-pointer" aria-label="Dismiss message">✕</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Certificate Preview Stage -->
+  <main id="stageWrap" class="preview-stage-wrap">
+    <div id="scaleOuter" class="scale-outer">
+      <div id="scaleWrapper" class="scale-wrapper" title="Drag any text field directly across the certificate, or drop any image or PDF file here">
+        <div id="certStage" class="cert-stage">
+          <!-- Full-Bleed Certificate Background Image (z-index: 1) -->
+          <img
+            id="bgImage"
+            class="bg-image"
+            src="ICAFG Certificate Landscape.jpeg"
+            alt="Certificate Background Artwork"
+          />
+
+          <!-- Missing-Image Overlay (Shown only if default local files are absent; hidden immediately when a file is loaded) -->
+          <div
+            id="missingImageOverlay"
+            class="no-print hidden absolute inset-0 z-20 flex items-center justify-center bg-stone-950/35 backdrop-blur-[1px]"
+          >
+            <div class="bg-stone-900/95 border border-amber-500/60 rounded-xl px-6 py-4 text-center shadow-2xl max-w-md mx-4">
+              <p class="text-xs sm:text-sm font-semibold text-amber-200">
+                Default artwork "ICAFG Certificate Landscape" not found in folder
+              </p>
+              <p class="text-xs text-stone-300 mt-1.5">
+                Select your certificate image or PDF file below, or drag &amp; drop it onto this stage.
+              </p>
+              <label
+                for="fallbackFileInput"
+                class="relative overflow-hidden inline-flex items-center gap-1.5 mt-3 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs shadow transition cursor-pointer select-none"
+              >
+                <svg class="w-3.5 h-3.5 shrink-0 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+                <span class="pointer-events-none">Load Background (Image or PDF)</span>
+                <input
+                  id="fallbackFileInput"
+                  type="file"
+                  accept="image/*,.pdf,application/pdf"
+                  aria-label="Load Background (Image or PDF)"
+                  class="file-input-overlay"
+                />
+              </label>
+            </div>
+          </div>
+
+          <!-- Draggable Text Overlays (z-index: 10 above #bgImage) -->
+          <div
+            id="overlayName"
+            data-field="name"
+            class="cert-overlay font-calligraphy"
+            style="left: 50%; top: 64.2%; font-size: 34px; color: #000000; opacity: 1;"
+          >Brother John MacLeod</div>
+
+          <div
+            id="overlayDay"
+            data-field="day"
+            class="cert-overlay font-calligraphy"
+            style="left: 27.8%; top: 77.2%; font-size: 21px; color: #000000; opacity: 1;"
+          >14th</div>
+
+          <div
+            id="overlayMonth"
+            data-field="month"
+            class="cert-overlay font-calligraphy"
+            style="left: 39.5%; top: 77.2%; font-size: 21px; color: #000000; opacity: 1;"
+          >December</div>
+
+          <div
+            id="overlayYear"
+            data-field="year"
+            class="cert-overlay font-calligraphy"
+            style="left: 49.2%; top: 77.2%; font-size: 21px; color: #000000; opacity: 1;"
+          >2026</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // Configure Mozilla PDF.js Worker (v3.11.174)
+      const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+      }
+
+      // Ordered default artwork filenames to check in the same folder
+      const ARTWORK_CANDIDATES = [
+        'ICAFG Certificate Landscape.jpeg',
+        'ICAFG Certificate Landscape.jpg',
+        'ICAFG Certificate Landscape.png',
+        'ICAFG Certificate Landscape.pdf',
+        'Gemini_Generated_Image_7fyfet7fyfet7fyf.jpeg'
+      ];
+
+      // Default coordinates & styling
+      const DEFAULT_STATE = {
+        font: 'calligraphy',
+        ink: '#000000',
+        opacity: 100,
+        orientation: 'auto',
+        linkDateY: true,
+        fields: {
+          name:  { x: 50.0, y: 64.2, size: 34 },
+          day:   { x: 27.8, y: 77.2, size: 21 },
+          month: { x: 39.5, y: 77.2, size: 21 },
+          year:  { x: 49.2, y: 77.2, size: 21 }
+        }
+      };
+
+      const state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      let activeTab = 'name';
+      let candidateIdx = 0;
+      let statusTimer = null;
+
+      // DOM Elements
+      const inputName = document.getElementById('inputName');
+      const inputDay = document.getElementById('inputDay');
+      const inputMonth = document.getElementById('inputMonth');
+      const inputYear = document.getElementById('inputYear');
+      const selectFont = document.getElementById('selectFont');
+      const inkSwatches = Array.from(document.querySelectorAll('.ink-swatch'));
+      const sliderInkOpacity = document.getElementById('sliderInkOpacity');
+      const inkOpacityVal = document.getElementById('inkOpacityVal');
+
+      const toggleAdjustBtn = document.getElementById('toggleAdjustBtn');
+      const adjustDrawer = document.getElementById('adjustDrawer');
+      const fieldTabs = Array.from(document.querySelectorAll('.field-tab'));
+      const chkLinkDateY = document.getElementById('chkLinkDateY');
+      const selectOrientation = document.getElementById('selectOrientation');
+      const btnResetLayout = document.getElementById('btnResetLayout');
+
+      const sliderX = document.getElementById('sliderX');
+      const numX = document.getElementById('numX');
+      const sliderY = document.getElementById('sliderY');
+      const numY = document.getElementById('numY');
+      const sliderSize = document.getElementById('sliderSize');
+      const numSize = document.getElementById('numSize');
+      const stepButtons = Array.from(document.querySelectorAll('[data-step-prop]'));
+
+      const bgFileInput = document.getElementById('bgFileInput');
+      const fallbackFileInput = document.getElementById('fallbackFileInput');
+      const missingImageOverlay = document.getElementById('missingImageOverlay');
+      const btnPrintPdf = document.getElementById('btnPrintPdf');
+
+      const statusBanner = document.getElementById('statusBanner');
+      const statusMessage = document.getElementById('statusMessage');
+      const closeStatusBtn = document.getElementById('closeStatusBtn');
+
+      const stageWrap = document.getElementById('stageWrap');
+      const scaleOuter = document.getElementById('scaleOuter');
+      const scaleWrapper = document.getElementById('scaleWrapper');
+      const certStage = document.getElementById('certStage');
+      const bgImage = document.getElementById('bgImage');
+      const dynamicPageStyle = document.getElementById('dynamicPageStyle');
+
+      const overlayEls = {
+        name: document.getElementById('overlayName'),
+        day: document.getElementById('overlayDay'),
+        month: document.getElementById('overlayMonth'),
+        year: document.getElementById('overlayYear')
+      };
+
+      // Status Notification Helper
+      function showStatus(msg, type = 'info') {
+        if (!msg) {
+          statusBanner.classList.add('hidden');
+          return;
+        }
+        statusMessage.textContent = msg;
+        statusBanner.className = 'mt-2 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between';
+        if (type === 'error') {
+          statusBanner.classList.add('bg-red-950/90', 'text-red-200', 'border', 'border-red-800');
+        } else if (type === 'success') {
+          statusBanner.classList.add('bg-emerald-950/90', 'text-emerald-200', 'border', 'border-emerald-800');
+        } else {
+          statusBanner.classList.add('bg-amber-950/90', 'text-amber-200', 'border', 'border-amber-800/70');
+        }
+        statusBanner.classList.remove('hidden');
+
+        clearTimeout(statusTimer);
+        statusTimer = setTimeout(() => {
+          statusBanner.classList.add('hidden');
+        }, 5000);
+      }
+
+      closeStatusBtn.addEventListener('click', () => {
+        statusBanner.classList.add('hidden');
+      });
+
+      // Live Text Sync (Shows sample text when input is empty so alignment is always visible)
+      function syncText() {
+        const nameVal = inputName.value.trim();
+        const dayVal = inputDay.value.trim();
+        const monthVal = inputMonth.value.trim();
+        const yearVal = inputYear.value.trim();
+
+        overlayEls.name.textContent = nameVal || 'Brother John MacLeod';
+        overlayEls.day.textContent = dayVal || '14th';
+        overlayEls.month.textContent = monthVal || 'December';
+        overlayEls.year.textContent = yearVal || '2026';
+      }
+
+      [inputName, inputDay, inputMonth, inputYear].forEach((el) => {
+        el.addEventListener('input', syncText);
+      });
+
+      // Font Selector
+      function applyFont(fontKey) {
+        state.font = fontKey;
+        const fontClasses = ['font-calligraphy', 'font-serif-formal', 'font-italic-script'];
+        const targetClass =
+          fontKey === 'serif'
+            ? 'font-serif-formal'
+            : fontKey === 'italic'
+              ? 'font-italic-script'
+              : 'font-calligraphy';
+
+        Object.values(overlayEls).forEach((el) => {
+          el.classList.remove(...fontClasses);
+          el.classList.add(targetClass);
+        });
+      }
+
+      selectFont.addEventListener('change', () => {
+        applyFont(selectFont.value);
+      });
+
+      // Ink Colour Swatches
+      function applyInk(hex) {
+        state.ink = hex;
+        Object.values(overlayEls).forEach((el) => {
+          el.style.color = hex;
+        });
+        inkSwatches.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.ink.toUpperCase() === hex.toUpperCase());
+        });
+      }
+
+      inkSwatches.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyInk(btn.dataset.ink);
+        });
+      });
+
+      // Ink Opacity Slider (10% - 100%, Default 100%)
+      function applyOpacity(pct) {
+        const clamped = Math.min(100, Math.max(10, Math.round(Number(pct) || 100)));
+        state.opacity = clamped;
+        const alpha = (clamped / 100).toFixed(2);
+        sliderInkOpacity.value = String(clamped);
+        inkOpacityVal.textContent = `${clamped}%`;
+        Object.values(overlayEls).forEach((el) => {
+          el.style.opacity = alpha;
+        });
+      }
+
+      sliderInkOpacity.addEventListener('input', () => {
+        applyOpacity(sliderInkOpacity.value);
+      });
+
+      // Render Geometry (X%, Y%, Font Size px) to Text Overlays
+      function renderAllOverlays() {
+        Object.entries(state.fields).forEach(([key, cfg]) => {
+          const el = overlayEls[key];
+          el.style.left = `${cfg.x.toFixed(1)}%`;
+          el.style.top = `${cfg.y.toFixed(1)}%`;
+          el.style.fontSize = `${Math.round(cfg.size)}px`;
+        });
+      }
+
+      // Sync Drawer Inputs to Currently Selected Tab
+      function syncDrawerToActiveTab() {
+        const cfg = state.fields[activeTab];
+        sliderX.value = cfg.x.toFixed(1);
+        numX.value = cfg.x.toFixed(1);
+        sliderY.value = cfg.y.toFixed(1);
+        numY.value = cfg.y.toFixed(1);
+        sliderSize.value = Math.round(cfg.size);
+        numSize.value = Math.round(cfg.size);
+      }
+
+      function setActiveTab(tabKey) {
+        activeTab = tabKey;
+        fieldTabs.forEach((btn) => {
+          const isSelected = btn.dataset.tab === tabKey;
+          btn.classList.toggle('bg-amber-600', isSelected);
+          btn.classList.toggle('text-stone-950', isSelected);
+          btn.classList.toggle('bg-stone-800', !isSelected);
+          btn.classList.toggle('text-stone-300', !isSelected);
+        });
+        syncDrawerToActiveTab();
+      }
+
+      fieldTabs.forEach((btn) => {
+        btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
+      });
+
+      // Update Field Property (X, Y, or Size)
+      function updateFieldProp(fieldKey, prop, rawValue) {
+        let val = parseFloat(rawValue);
+        if (Number.isNaN(val)) return;
+
+        if (prop === 'size') {
+          val = Math.min(96, Math.max(8, Math.round(val)));
+        } else {
+          val = Math.min(100, Math.max(0, Math.round(val * 10) / 10));
+        }
+
+        state.fields[fieldKey][prop] = val;
+
+        if (
+          prop === 'y' &&
+          chkLinkDateY.checked &&
+          (fieldKey === 'day' || fieldKey === 'month' || fieldKey === 'year')
+        ) {
+          state.fields.day.y = val;
+          state.fields.month.y = val;
+          state.fields.year.y = val;
+        }
+
+        renderAllOverlays();
+        if (fieldKey === activeTab) {
+          syncDrawerToActiveTab();
+        }
+      }
+
+      sliderX.addEventListener('input', () => updateFieldProp(activeTab, 'x', sliderX.value));
+      numX.addEventListener('input', () => updateFieldProp(activeTab, 'x', numX.value));
+
+      sliderY.addEventListener('input', () => updateFieldProp(activeTab, 'y', sliderY.value));
+      numY.addEventListener('input', () => updateFieldProp(activeTab, 'y', numY.value));
+
+      sliderSize.addEventListener('input', () => updateFieldProp(activeTab, 'size', sliderSize.value));
+      numSize.addEventListener('input', () => updateFieldProp(activeTab, 'size', numSize.value));
+
+      stepButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prop = btn.dataset.stepProp;
+          const delta = parseFloat(btn.dataset.step);
+          const current = state.fields[activeTab][prop];
+          updateFieldProp(activeTab, prop, current + delta);
+        });
+      });
+
+      // Toggle Adjust Drawer
+      toggleAdjustBtn.addEventListener('click', () => {
+        const isHidden = adjustDrawer.classList.contains('hidden');
+        adjustDrawer.classList.toggle('hidden', !isHidden);
+        toggleAdjustBtn.setAttribute('aria-expanded', String(isHidden));
+        toggleAdjustBtn.classList.toggle('border-amber-500/60', isHidden);
+        updatePreviewScale();
+      });
+
+      // Reset Layout Button
+      btnResetLayout.addEventListener('click', () => {
+        const fresh = JSON.parse(JSON.stringify(DEFAULT_STATE));
+        state.font = fresh.font;
+        state.ink = fresh.ink;
+        state.opacity = fresh.opacity;
+        state.orientation = fresh.orientation;
+        state.linkDateY = fresh.linkDateY;
+        state.fields = fresh.fields;
+
+        selectFont.value = state.font;
+        selectOrientation.value = state.orientation;
+        chkLinkDateY.checked = true;
+
+        applyFont(state.font);
+        applyInk(state.ink);
+        applyOpacity(state.opacity);
+        applyOrientation(state.orientation);
+        renderAllOverlays();
+        syncDrawerToActiveTab();
+        syncText();
+        showStatus('Layout positions, font, ink, and opacity reset to defaults.', 'info');
+      });
+
+      // Click-and-Drag Text Overlay Positioning Across 0% - 100% Stage
+      let dragSession = null;
+
+      Object.entries(overlayEls).forEach(([fieldKey, el]) => {
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          const rect = certStage.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+
+          setActiveTab(fieldKey);
+
+          dragSession = {
+            el,
+            fieldKey,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startX: state.fields[fieldKey].x,
+            startY: state.fields[fieldKey].y,
+            width: rect.width,
+            height: rect.height
+          };
+
+          el.classList.add('is-dragging');
+          el.setPointerCapture(e.pointerId);
+        });
+
+        el.addEventListener('pointermove', (e) => {
+          if (!dragSession || dragSession.el !== el) return;
+
+          const dxPct = ((e.clientX - dragSession.startClientX) / dragSession.width) * 100;
+          const dyPct = ((e.clientY - dragSession.startClientY) / dragSession.height) * 100;
+
+          updateFieldProp(dragSession.fieldKey, 'x', dragSession.startX + dxPct);
+          updateFieldProp(dragSession.fieldKey, 'y', dragSession.startY + dyPct);
+        });
+
+        function endDrag(e) {
+          if (!dragSession || dragSession.el !== el) return;
+          el.classList.remove('is-dragging');
+          if (el.hasPointerCapture(e.pointerId)) {
+            el.releasePointerCapture(e.pointerId);
+          }
+          dragSession = null;
+        }
+
+        el.addEventListener('pointerup', endDrag);
+        el.addEventListener('pointercancel', endDrag);
+      });
+
+      // Page Orientation (Auto-detect from File, A4 Landscape, A4 Portrait)
+      function applyOrientation(mode) {
+        state.orientation = mode;
+        let resolved = mode;
+
+        if (mode === 'auto') {
+          const nw = bgImage.naturalWidth || 1123;
+          const nh = bgImage.naturalHeight || 794;
+          resolved = nh > nw ? 'portrait' : 'landscape';
+        }
+
+        if (resolved === 'portrait') {
+          certStage.classList.add('is-portrait');
+          dynamicPageStyle.textContent = '@page { size: A4 portrait; margin: 0; }';
+        } else {
+          certStage.classList.remove('is-portrait');
+          dynamicPageStyle.textContent = '@page { size: A4 landscape; margin: 0; }';
+        }
+
+        updatePreviewScale();
+      }
+
+      selectOrientation.addEventListener('change', () => {
+        applyOrientation(selectOrientation.value);
+      });
+
+      // Explicit Background Image Visibility Helper
+      function ensureBackgroundImageVisible() {
+        bgImage.style.display = 'block';
+        bgImage.style.visibility = 'visible';
+        bgImage.style.opacity = '1';
+        bgImage.style.zIndex = '1';
+        missingImageOverlay.style.display = 'none';
+        missingImageOverlay.classList.add('hidden');
+      }
+
+      // Render PDF ArrayBuffer (Page 1) onto Offscreen Canvas at High Resolution (~300 DPI)
+      async function renderPdfBufferToDataUrl(arrayBuffer) {
+        if (!window.pdfjsLib) {
+          throw new Error('PDF rendering library is unavailable. Check your internet connection or use a PNG/JPEG file.');
+        }
+
+        const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
+        const pdfDoc = await loadingTask.promise;
+        const page = await pdfDoc.getPage(1);
+
+        // Calculate scale for ~300 DPI output (approx. 3508px on the long A4 edge, capped safely for memory)
+        const baseViewport = page.getViewport({ scale: 1.0 });
+        const targetLongEdge = 3508;
+        const computedScale = Math.min(4.0, Math.max(3.0, targetLongEdge / Math.max(baseViewport.width, baseViewport.height)));
+        const viewport = page.getViewport({ scale: computedScale });
+
+        const offscreenCanvas = document.createElement('canvas');
+        offscreenCanvas.width = Math.round(viewport.width);
+        offscreenCanvas.height = Math.round(viewport.height);
+
+        const ctx = offscreenCanvas.getContext('2d', { alpha: false });
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
+
+        await page.render({
+          canvasContext: ctx,
+          viewport: viewport
+        }).promise;
+
+        return offscreenCanvas.toDataURL('image/png');
+      }
+
+      // Load Local Image OR PDF File (Button or Drag-and-Drop)
+      async function loadBackgroundFile(file) {
+        if (!file) return;
+
+        const fileName = file.name || 'selected file';
+        const fileType = (file.type || '').toLowerCase();
+        const isPdf = fileType === 'application/pdf' || /\.pdf$/i.test(fileName);
+        const isImage = fileType.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|svg)$/i.test(fileName);
+
+        if (!isPdf && !isImage) {
+          showStatus('Please choose a valid image (JPEG, PNG, WebP) or PDF file.', 'error');
+          return;
+        }
+
+        if (isPdf) {
+          try {
+            showStatus(`Rendering "${fileName}" at high resolution…`, 'info');
+            const buffer = await file.arrayBuffer();
+            const pngDataUrl = await renderPdfBufferToDataUrl(buffer);
+            ensureBackgroundImageVisible();
+            bgImage.src = pngDataUrl;
+            showStatus(`Loaded PDF "${fileName}". Drag any field to align it onto your certificate.`, 'success');
+          } catch (err) {
+            console.error('PDF load error:', err);
+            showStatus(`Could not render PDF "${fileName}": ${err.message || 'Invalid PDF file.'}`, 'error');
+          }
+          return;
+        }
+
+        // Standard Image File (JPEG, PNG, WebP, etc.)
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          if (ev.target && typeof ev.target.result === 'string') {
+            ensureBackgroundImageVisible();
+            bgImage.src = ev.target.result;
+            showStatus(`Loaded "${fileName}". Drag any field to align it onto your certificate.`, 'success');
+          }
+        };
+        reader.onerror = () => {
+          showStatus('Could not read the selected image file.', 'error');
+        };
+        reader.readAsDataURL(file);
+      }
+
+      [bgFileInput, fallbackFileInput].forEach((inputEl) => {
+        if (!inputEl) return;
+        inputEl.addEventListener('click', (e) => {
+          e.target.value = '';
+        });
+        inputEl.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (file) loadBackgroundFile(file);
+        });
+      });
+
+      // Drag-and-Drop Image or PDF onto Preview Stage
+      ['dragenter', 'dragover'].forEach((eventName) => {
+        stageWrap.addEventListener(eventName, (e) => {
+          if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+            e.preventDefault();
+            scaleWrapper.classList.add('drag-over');
+          }
+        });
+      });
+
+      ['dragleave', 'drop'].forEach((eventName) => {
+        stageWrap.addEventListener(eventName, (e) => {
+          if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+            e.preventDefault();
+            if (eventName === 'drop' || !stageWrap.contains(e.relatedTarget)) {
+              scaleWrapper.classList.remove('drag-over');
+            }
+          }
+        });
+      });
+
+      stageWrap.addEventListener('drop', (e) => {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) loadBackgroundFile(file);
+      });
+
+      // Try loading a default PDF candidate via fetch if present in the same directory
+      async function tryLoadDefaultPdfCandidate(pdfPath) {
+        try {
+          const response = await fetch(pdfPath);
+          if (!response.ok) return false;
+          const buffer = await response.arrayBuffer();
+          const pngDataUrl = await renderPdfBufferToDataUrl(buffer);
+          ensureBackgroundImageVisible();
+          bgImage.src = pngDataUrl;
+          return true;
+        } catch (_err) {
+          return false;
+        }
+      }
+
+      // Default Artwork Fallback Chain (Images & PDF)
+      bgImage.addEventListener('error', async () => {
+        if (bgImage.src.startsWith('data:')) return;
+        candidateIdx += 1;
+
+        while (candidateIdx < ARTWORK_CANDIDATES.length) {
+          const nextCandidate = ARTWORK_CANDIDATES[candidateIdx];
+          if (/\.pdf$/i.test(nextCandidate)) {
+            const loadedPdf = await tryLoadDefaultPdfCandidate(nextCandidate);
+            if (loadedPdf) return;
+            candidateIdx += 1;
+          } else {
+            bgImage.src = nextCandidate;
+            return;
+          }
+        }
+
+        // None of the default filenames exist locally — hide broken image icon and show chooser overlay
+        bgImage.style.display = 'none';
+        missingImageOverlay.style.display = 'flex';
+        missingImageOverlay.classList.remove('hidden');
+      });
+
+      bgImage.addEventListener('load', () => {
+        ensureBackgroundImageVisible();
+        applyOrientation(selectOrientation.value);
+      });
+
+      // Responsive Scaling to Fit Viewport
+      function updatePreviewScale() {
+        const isPortrait = certStage.classList.contains('is-portrait');
+        const baseW = isPortrait ? 794 : 1123;
+        const baseH = isPortrait ? 1123 : 794;
+        const availW = Math.max(280, scaleOuter.clientWidth - 16);
+
+        const scale = Math.min(1, availW / baseW);
+        scaleWrapper.style.transform = `scale(${scale})`;
+        scaleOuter.style.height = `${Math.ceil(baseH * scale)}px`;
+      }
+
+      window.addEventListener('resize', updatePreviewScale);
+      window.addEventListener('beforeprint', () => {
+        scaleWrapper.style.transform = 'none';
+        scaleOuter.style.height = 'auto';
+      });
+      window.addEventListener('afterprint', updatePreviewScale);
+
+      // Print / Save PDF Button
+      btnPrintPdf.addEventListener('click', () => {
+        const candidate = inputName.value.trim();
+        const prevTitle = document.title;
+        if (candidate) {
+          document.title = `Certificate_${candidate.replace(/[^a-zA-Z0-9_-]+/g, '_')}`;
+        }
+        window.print();
+        setTimeout(() => {
+          document.title = prevTitle;
+        }, 500);
+      });
+
+      // Initialize Application State
+      applyFont(state.font);
+      applyInk(state.ink);
+      applyOpacity(state.opacity);
+      renderAllOverlays();
+      syncDrawerToActiveTab();
+      syncText();
+      updatePreviewScale();
+    });
+  </script>
+</body>
+</html>
